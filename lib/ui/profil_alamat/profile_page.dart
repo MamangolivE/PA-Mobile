@@ -3,13 +3,15 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pa_mobile/ui/profil_alamat/address_page.dart';
 import 'package:pa_mobile/ui/catatan/catatan_page.dart';
-import 'package:pa_mobile/ui/katalog//favorite_page.dart';
+import 'package:pa_mobile/ui/katalog/favorite_page.dart';
 import 'package:pa_mobile/ui/keranjang_pesanan/order_history_page.dart';
 import 'package:pa_mobile/ui/profil_alamat/store_chat_page.dart';
 import 'package:pa_mobile/ui/profil_alamat/address_provider.dart';
@@ -30,10 +32,32 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _profileImagePath;
   Uint8List? _profileImageBytes;
 
+  final ImagePicker _pemilih = ImagePicker();
+  bool _sedangMemilih = false;
+  bool _menungguPengaturan = false;
+  late final AppLifecycleListener _pendengar;
+
   @override
   void initState() {
     super.initState();
     _loadProfileImage();
+    // Dipanggil saat pengguna kembali dari Pengaturan.
+    _pendengar = AppLifecycleListener(onResume: _saatKembali);
+  }
+
+  @override
+  void dispose() {
+    _pendengar.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saatKembali() async {
+    if (!_menungguPengaturan || kIsWeb) return;
+    _menungguPengaturan = false;
+    final bool aktif = await Permission.camera.isGranted;
+    if (aktif && mounted) {
+      _info(context, 'Izin kamera aktif. Ketuk Kamera lagi untuk memotret.');
+    }
   }
 
   Future<void> _loadProfileImage() async {
@@ -71,37 +95,145 @@ class _ProfilePageState extends State<ProfilePage> {
     return null;
   }
 
-  Future<void> _pickImage(ImageSource source) async {
+  String _pesanGalatFoto(PlatformException e) {
+    return switch (e.code) {
+      'camera_access_denied' =>
+      'Akses kamera ditolak. Anda bisa mengizinkannya di Pengaturan.',
+      'photo_access_denied' =>
+      'Akses galeri ditolak. Anda bisa mengizinkannya di Pengaturan.',
+      'camera_access_restricted' ||
+      'photo_access_restricted' =>
+      'Akses dibatasi oleh pengaturan perangkat.',
+      'no_available_camera' => 'Perangkat ini tidak memiliki kamera.',
+      'already_active' ||
+      'multiple_request' => 'Pemilih foto masih terbuka. Coba lagi.',
+      _ => 'Foto gagal diambil (${e.code}).',
+    };
+  }
+
+  /// true jika kamera boleh dibuka sekarang.
+  Future<bool> _pastikanIzinKamera() async {
+    // Di web, browser sendiri yang menampilkan dialog izin.
+    if (kIsWeb) return true;
+
+    PermissionStatus status = await Permission.camera.status;
+    if (status.isGranted) return true;
+
+    // Diblokir: dialog sistem tidak akan muncul lagi.
+    if (status.isPermanentlyDenied || status.isRestricted) {
+      await _dialogBukaPengaturan();
+      return false;
+    }
+
+    // Belum pernah diminta / baru ditolak: jelaskan dulu, baru dialog sistem.
+    if (!mounted) return false;
+    final bool? lanjut = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.camera_alt_rounded),
+        title: const Text('Izinkan akses kamera?'),
+        content: const Text(
+          'Kamera dipakai hanya untuk memotret foto profil Anda. '
+              'Foto tidak dikirim ke server.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Nanti saja'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Lanjutkan'),
+          ),
+        ],
+      ),
+    );
+    if (lanjut != true) return false;
+
+    // Dialog izin sistem muncul di sini.
+    status = await Permission.camera.request();
+    if (status.isGranted) return true;
+
+    if (!mounted) return false;
+    if (status.isPermanentlyDenied) {
+      await _dialogBukaPengaturan();
+    } else {
+      _info(context,
+          'Izin kamera belum diberikan, jadi kamera belum bisa dipakai.');
+    }
+    return false;
+  }
+
+  Future<void> _dialogBukaPengaturan() async {
+    if (!mounted) return;
+    // Di web tidak ada halaman Pengaturan aplikasi.
+    if (kIsWeb) {
+      _info(context,
+          'Izin kamera diblokir. Klik ikon di sebelah kiri alamat situs, lalu izinkan Kamera.');
+      return;
+    }
+    final bool? buka = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.block_rounded),
+        title: const Text('Izin kamera diblokir'),
+        content: const Text(
+          'Aplikasi tidak bisa meminta izin lagi. Jika ingin memotret foto '
+              'profil, izinkan Kamera di Pengaturan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Buka Pengaturan'),
+          ),
+        ],
+      ),
+    );
+    if (buka == true) {
+      _menungguPengaturan = true;
+      await openAppSettings(); // dari permission_handler
+    }
+  }
+
+  Future<void> _ambilFoto(ImageSource sumber) async {
+    if (_sedangMemilih) return; // cegah pemilih terbuka dua kali
+    setState(() => _sedangMemilih = true);
     try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(
-        source: source,
+      if (sumber == ImageSource.camera && !await _pastikanIzinKamera()) {
+        return;
+      }
+
+      final XFile? berkas = await _pemilih.pickImage(
+        source: sumber,
         maxWidth: 1024,
         maxHeight: 1024,
         imageQuality: 85,
+        requestFullMetadata: false,
       );
+      if (berkas == null) return; // dibatalkan: bukan galat
 
-      if (pickedFile != null) {
-        final bytes = await pickedFile.readAsBytes();
-        final base64String = base64Encode(bytes);
-        final user = FirebaseAuth.instance.currentUser;
-        if (user != null) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('profile_image_base64_${user.uid}', base64String);
-          await prefs.setString('profile_image_${user.uid}', pickedFile.path);
-        }
-        if (mounted) {
-          setState(() {
-            _profileImageBytes = bytes;
-            _profileImagePath = pickedFile.path;
-          });
-          _info(context, 'Foto profil berhasil diperbarui!');
-        }
+      final Uint8List bytes = await berkas.readAsBytes();
+      final User? user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+            'profile_image_base64_${user.uid}', base64Encode(bytes));
+        await prefs.setString('profile_image_${user.uid}', berkas.path);
       }
-    } catch (e) {
-      if (mounted) {
-        _info(context, 'Gagal memilih gambar: $e');
-      }
+      if (!mounted) return;
+      setState(() {
+        _profileImageBytes = bytes;
+        _profileImagePath = berkas.path;
+      });
+      _info(context, 'Foto profil berhasil diperbarui!');
+    } on PlatformException catch (e) {
+      if (mounted) _info(context, _pesanGalatFoto(e));
+    } finally {
+      if (mounted) setState(() => _sedangMemilih = false);
     }
   }
 
@@ -152,18 +284,20 @@ class _ProfilePageState extends State<ProfilePage> {
                 title: const Text('Pilih dari Galeri'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickImage(ImageSource.gallery);
+                  _ambilFoto(ImageSource.gallery);
                 },
               ),
-              ListTile(
-                leading: const Icon(Icons.camera_alt_rounded, color: Colors.green),
-                title: const Text('Ambil dari Kamera'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickImage(ImageSource.camera);
-                },
-              ),
-              if (_profileImagePath != null)
+              // Tombol kamera hanya jika perangkat mendukung.
+              if (_pemilih.supportsImageSource(ImageSource.camera))
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_rounded, color: Colors.green),
+                  title: const Text('Ambil dari Kamera'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _ambilFoto(ImageSource.camera);
+                  },
+                ),
+              if (_profileImageBytes != null || _profileImagePath != null)
                 ListTile(
                   leading: const Icon(Icons.delete_outline_rounded, color: Colors.red),
                   title: const Text('Hapus Foto Profil', style: TextStyle(color: Colors.red)),
@@ -223,7 +357,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       backgroundImage: imageProvider,
                       child: imageProvider == null
                           ? Text(name.isEmpty ? 'U' : name[0].toUpperCase(),
-                              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800))
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800))
                           : null,
                     ),
                     Positioned(
