@@ -24,6 +24,7 @@ class _AddressPageState extends State<AddressPage> {
   final TextEditingController nameController = TextEditingController();
   final TextEditingController phoneController = TextEditingController();
   final TextEditingController detailController = TextEditingController();
+  final Geocoding geocoding = Geocoding();
 
   // Menyimpan pesan kesalahan ketika validasi formulir gagal.
   String errorMessage = '';
@@ -150,7 +151,7 @@ class _AddressPageState extends State<AddressPage> {
       // 4. Coba reverse geocoding native (hanya untuk non-Web: Android / iOS)
       if (!kIsWeb) {
         try {
-          final placemarks = await placemarkFromCoordinates(
+          final placemarks = await geocoding.placemarkFromCoordinates(
             position.latitude,
             position.longitude,
           );
