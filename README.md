@@ -1,7 +1,7 @@
-# PA-Mobile — Evaluasi Implementasi Materi Mobile Programming (Pertemuan 9–13)
+# Implementasi Materi PPB (Pertemuan 9–13)
 
 ## 1. Tentang Proyek
-PA-Mobile adalah aplikasi Flutter bertema katalog dan pemesanan produk BengkelKOM. Proyek mencakup autentikasi, katalog, favorit, keranjang, alamat, profil, pengaturan tampilan, serta fitur catatan. README ini mengevaluasi implementasi materi Pertemuan 9–13 berdasarkan struktur dan source code yang terdapat pada repository.
+bengkelkom adalah aplikasi Flutter bertema katalog dan pemesanan produk BengkelKOM. Proyek mencakup autentikasi, katalog, favorit, keranjang, alamat, profil, pengaturan tampilan, serta fitur catatan. README ini mengevaluasi implementasi materi Pertemuan 9–13 berdasarkan struktur dan source code yang terdapat pada repository.
 
 > **Catatan evaluasi:** Status “terimplementasi” berarti implementasi terlihat pada source code. Status tersebut tidak otomatis berarti semua skenario sudah diuji pada perangkat fisik atau seluruh platform.
 
